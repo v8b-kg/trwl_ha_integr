@@ -1,4 +1,4 @@
-# 🚆 Träwelling für Home Assistant · v1.9.6
+# 🚆 Träwelling für Home Assistant · v2.0.0
 
 Custom Integration für [traewelling.de](https://traewelling.de): deine laufende
 Fahrt, die Fahrten deiner Freunde, deine Reisestatistiken – und Check-in direkt
@@ -40,12 +40,30 @@ mit Changelog; *Installieren* und anschließend neu starten.
 **Manuell:** Ordner `custom_components/traewelling` nach
 `<config>/custom_components/traewelling` kopieren und neu starten.
 
-Danach: **Einstellungen → Geräte & Dienste → Integration hinzufügen → Träwelling**.
+Danach: [Anmeldung einrichten](#-anmeldung-oauth-20). Benötigt Home Assistant 2025.8 oder neuer.
 
-## 🔑 Access Token
+## 🔑 Anmeldung (OAuth 2.0)
 
-Auf traewelling.de unter **Einstellungen → API / Anwendungen** einen persönlichen
-Access Token anlegen:
+Home Assistant meldet sich über deine eigene Träwelling-Anwendung an. Die legst du
+einmalig an:
+
+1. Auf traewelling.de **[Einstellungen → Anwendungen](https://traewelling.de/settings/applications)**
+   öffnen und **Anwendung erstellen** wählen:
+   - **Name:** z. B. `Home Assistant`
+   - **Weiterleitungs-URL:** `https://my.home-assistant.io/redirect/oauth`
+   - **Vertraulich:** eingeschaltet lassen
+   - Webhooks werden nicht gebraucht
+2. **Client-ID** und **Client-Secret** kopieren – das Secret zeigt Träwelling nur einmal an.
+3. In Home Assistant **Einstellungen → Geräte & Dienste → Integration hinzufügen →
+   Träwelling** wählen und beides unter „Anmeldedaten hinzufügen“ eintragen.
+4. Bei Träwelling die Freigabe bestätigen. Fragt my.home-assistant.io nach der
+   Adresse deines Home Assistant, trägst du die ein, mit der du es im Browser öffnest.
+
+> Ohne die Integration *My Home Assistant* (in der Standard-Konfiguration enthalten)
+> lautet die Weiterleitungs-URL `https://<deine-HA-Adresse>/auth/external/callback`.
+> Träwelling verlangt dafür HTTPS. Der Dialog in Home Assistant zeigt die passende Adresse an.
+
+Angefordert werden diese Berechtigungen:
 
 | Scope | Wofür |
 |---|---|
@@ -54,11 +72,27 @@ Access Token anlegen:
 | `write-statuses` | Check-in-Karte (Stationen, Abfahrten, Einchecken, Fahrkarte) |
 | `write-likes` | Freunden in der Freunde-Karte Likes geben |
 
-Fehlt ein Scope, läuft der Rest trotzdem weiter – nur der betroffene Teil bleibt
-leer bzw. zeigt einen Hinweis.
+Der Zugriffstoken gilt 60 Minuten und wird automatisch erneuert. War Home Assistant
+länger als 30 Tage aus oder hast du die Anwendung gelöscht, fragt Home Assistant nach
+einer neuen Anmeldung.
 
-**Token austauschen** (z. B. um `write-statuses` nachzurüsten):
-Einstellungen → Geräte & Dienste → Träwelling → ⋮ → **Neu konfigurieren**.
+### Umstellen von einem Access Token (Version 1.x)
+
+Direkt erzeugte Access Tokens stellt Träwelling ein. Nach dem Update auf 2.0 läuft ein
+noch gültiger Token vorerst weiter, und Home Assistant zeigt unter **Einstellungen →
+Reparaturen** einen Hinweis.
+
+1. Anwendung bei Träwelling anlegen (Schritte 1 und 2 oben).
+2. **Einstellungen → Geräte & Dienste → Träwelling → ⋮ → Neu konfigurieren** – oder den
+   Hinweis „Neu authentifizieren“, falls der alte Token schon ungültig ist.
+3. Client-ID und Client-Secret eintragen und bei Träwelling freigeben.
+
+Die Integration nicht löschen: Der bestehende Eintrag wird umgestellt, Entity-IDs,
+Verlauf, Optionen und Karten bleiben erhalten. Den alten Token kannst du danach bei
+Träwelling widerrufen.
+
+Eine eigene Instanz-URL lässt sich seit 2.0 nicht mehr angeben, die Anmeldung läuft
+immer über traewelling.de.
 
 ## 📊 Entitäten
 
@@ -503,10 +537,12 @@ Der Träwelling-Account steht auf Wunsch der Träwelling-Betreiber mit drin, dam
 
 ## 🩺 Fehlersuche
 
-- **Check-in-Karte meldet „Zugriff abgelehnt“** → Token ohne `write-statuses`; neuen Token anlegen und über *Neu konfigurieren* eintragen.
+- **Check-in-Karte meldet „Zugriff abgelehnt“** → die Berechtigung `write-statuses` fehlt (alter Access Token); Konto über *Neu konfigurieren* neu verbinden.
+- **Träwelling meldet „invalid_client“ oder eine falsche Weiterleitungs-URL** → Client-ID und Weiterleitungs-URL der Anwendung müssen exakt mit den Angaben oben übereinstimmen.
+- **Client-Secret falsch eingetragen oder neu erzeugt** → Einstellungen → Geräte & Dienste → ⋮ (oben rechts) → *Anmeldedaten für Anwendungen*: neuen Eintrag mit dem richtigen Secret anlegen, dann *Neu konfigurieren* und den neuen auswählen. Den alten kannst du danach löschen.
 - **Neue Funktionen fehlen nur in der Handy-App** (z. B. der ❤️-Button) → die App hält eine alte Version der Karte im Zwischenspeicher: in der App unter Einstellungen → Companion App → Fehlerbehebung/Debugging „Frontend-Cache zurücksetzen“ (oder App komplett schließen und neu öffnen).
 - **Karte „Custom element doesn't exist“** → Home Assistant nach dem Update neu starten und die Seite neu laden (Browser-Cache).
-- **Statistik-Werte fehlen** → der Token braucht `read-statistics`; Träwelling cacht die Werte bis zu 6 h.
+- **Statistik-Werte fehlen** → die Berechtigung `read-statistics` fehlt (alter Access Token); Träwelling cacht die Werte bis zu 6 h.
 - **Debug-Logging:**
 
 ```yaml
@@ -538,6 +574,7 @@ verbunden. Wenn du Träwelling unterstützen möchtest:
 
 ## 📝 Changelog
 
+- **2.0.0** – 🔐 Anmeldung per OAuth 2.0 über deine eigene Träwelling-Anwendung (Client-ID/Secret, mit PKCE und automatischer Token-Erneuerung) statt eingefügtem Access Token, weil Träwelling direkt erzeugte Tokens einstellt · 🔁 Bestehende Einrichtung über „Neu konfigurieren“ umstellen, Entitäten und Verlauf bleiben erhalten · 🛠️ Hinweis unter Reparaturen, solange noch ein alter Token benutzt wird · ➖ Eigene Instanz-URL entfällt · ⬆️ Benötigt Home Assistant 2025.8
 - **1.9.6** – 🩹 Anpassung an die geänderte Träwelling-API: Freunde-Karte zeigt wieder Name und Profilbild (statt „?“), die eigene Fahrt taucht nicht mehr unter „Freunde unterwegs“ auf und wird wieder als eigene erkannt (Reisekette, Anschlüsse, Fahrkarte) · Stationsnamen und -IDs kommen aus dem neuen `station`-Objekt (das alte Feld am Halt entfällt zum 30.11.2026) · Verspätung in der Abfahrtstafel wird aus Plan- und Echtzeit berechnet · Warnung im Log, sobald Träwelling das Abschalten eines genutzten Endpunkts ankündigt · 🐛 Reisezwecke in der Statistik heißen wieder „Privat/Geschäftlich/Pendeln“ statt „None“ · Check-in-Konflikt nennt die Fahrt, mit der er kollidiert · Abfahrtstafel zeigt nur Verkehrsmittel-Filter, die es an der Station gibt · Güterzug als Verkehrsmittel · ➕ Sichtbarkeit „Vertraute Nutzer“ beim Check-in
 - **1.9.5** – 🔄 Update-Hinweise in Home Assistant: jede Version wird automatisch als GitHub-Release veröffentlicht (mit Changelog), HACS meldet sie unter Einstellungen → Updates · HACS bietet damit fertige Versionen an statt halb hochgeladener Zwischenstände
 - **1.9.4** – 💚 Hinweis auf den Träwelling e.V. als Betreiber von Träwelling und Spendenaufruf (oben in der README und im Lizenz-Abschnitt) · 🧹 Umzugs-Hinweis entfernt

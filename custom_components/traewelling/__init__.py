@@ -6,15 +6,17 @@ import logging
 import re
 from pathlib import Path
 
-from homeassistant.const import CONF_TOKEN, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .api import TraewellingApi
-from .const import CONF_BASE_URL, DEFAULT_BASE_URL, DOMAIN
+from .auth import async_get_token_source, is_legacy
+from .const import CONF_BASE_URL, DEFAULT_BASE_URL, DOCS_OAUTH_URL, DOMAIN
 from .coordinator import TraewellingConfigEntry, TraewellingCoordinator
 from .services import async_setup_services
 
@@ -120,17 +122,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: TraewellingConfigEntry) 
     match = re.search(r"\(([^()]+)\)\s*$", entry.title or "")
     api = TraewellingApi(
         async_get_clientsession(hass),
-        entry.data[CONF_TOKEN],
+        await async_get_token_source(hass, entry),
         entry.data.get(CONF_BASE_URL, DEFAULT_BASE_URL),
         username=match.group(1) if match else None,
         version=(await async_get_integration(hass, DOMAIN)).version or "0",
     )
+    _update_legacy_issue(hass, entry)
     coordinator = TraewellingCoordinator(hass, entry, api)
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
 
@@ -141,7 +143,29 @@ async def async_unload_entry(
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
-async def _async_reload_entry(
+async def async_remove_entry(
     hass: HomeAssistant, entry: TraewellingConfigEntry
 ) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+    """Config Entry gelöscht: Reparatur-Hinweis mit entfernen."""
+    ir.async_delete_issue(hass, DOMAIN, _legacy_issue_id(entry))
+
+
+def _legacy_issue_id(entry: TraewellingConfigEntry) -> str:
+    return f"legacy_token_{entry.entry_id}"
+
+
+def _update_legacy_issue(hass: HomeAssistant, entry: TraewellingConfigEntry) -> None:
+    """Auf die Umstellung hinweisen, solange noch ein fester Token benutzt wird."""
+    if not is_legacy(entry):
+        ir.async_delete_issue(hass, DOMAIN, _legacy_issue_id(entry))
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        _legacy_issue_id(entry),
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="legacy_token",
+        translation_placeholders={"title": entry.title},
+        learn_more_url=DOCS_OAUTH_URL,
+    )

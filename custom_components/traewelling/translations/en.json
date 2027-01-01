@@ -1,36 +1,42 @@
 {
+  "application_credentials": {
+    "description": "Home Assistant signs in to Träwelling through your own application:\n\n1. Open [Träwelling → Settings → Applications]({applications_url}) and create an application.\n2. Name: e.g. `Home Assistant`\n3. Redirect URL: `{redirect_url}`\n4. Leave **Confidential** enabled; webhooks are not needed.\n5. Enter the client ID and client secret here. Träwelling shows the secret only once."
+  },
   "config": {
     "step": {
-      "user": {
-        "title": "Connect Träwelling",
-        "description": "Create a personal access token at traewelling.de → Settings → API/Applications with the scopes read-statuses, read-statistics plus (for check-in and likes) write-statuses and write-likes.",
+      "pick_implementation": {
+        "title": "Choose application",
         "data": {
-          "token": "Access token",
-          "base_url": "Instance URL"
+          "implementation": "Credentials"
         }
       },
       "reauth_confirm": {
-        "title": "Update token",
-        "data": {
-          "token": "Access token"
-        }
-      },
-      "reconfigure": {
-        "title": "Change token",
-        "description": "Enter a new access token, e.g. one that additionally has the write-statuses scope for check-ins.",
-        "data": {
-          "token": "Access token"
-        }
+        "title": "Reconnect Träwelling",
+        "description": "The sign-in for \"{title}\" has expired or was revoked. If you have been using an access token: Träwelling is phasing those out, and the sign-in now uses your own Träwelling application. Entities and history are kept."
       }
     },
-    "error": {
-      "cannot_connect": "Failed to connect to Träwelling.",
-      "invalid_auth": "Token invalid or missing required scopes."
-    },
     "abort": {
-      "already_configured": "This Träwelling account is already set up.",
-      "reauth_successful": "Token updated.",
-      "reconfigure_successful": "Token updated."
+      "already_configured": "This Träwelling account is already configured.",
+      "reauth_successful": "Träwelling account connected.",
+      "wrong_account": "You are signed in to Träwelling with a different account than the one of \"{title}\". Sign in there with the correct account and try again.",
+      "invalid_auth": "Träwelling denied access.",
+      "cannot_connect": "Failed to connect to Träwelling.",
+      "missing_configuration": "Sign-in is not available. Restart Home Assistant.",
+      "missing_credentials": "The credentials (client ID and secret) of your Träwelling application are missing.",
+      "authorize_url_timeout": "Timeout generating the authorize URL.",
+      "no_url_available": "No URL for Home Assistant available. [Help]({docs_url})",
+      "user_rejected_authorize": "Access was rejected on Träwelling: {error}",
+      "oauth_error": "Received an invalid response from Träwelling.",
+      "oauth_timeout": "Timeout during sign-in.",
+      "oauth_unauthorized": "Träwelling rejected the client ID or client secret.",
+      "oauth_failed": "Signing in to Träwelling failed.",
+      "oauth_implementation_unavailable": "The credentials are currently unavailable."
+    }
+  },
+  "issues": {
+    "legacy_token": {
+      "title": "Träwelling: switch to the new sign-in",
+      "description": "\"{title}\" still uses a directly generated access token. Träwelling is phasing these tokens out.\n\nTo switch: **Settings → Devices & services → Träwelling → ⋮ → Reconfigure**. You create your own application on Träwelling once. Entities, history and cards are kept."
     }
   },
   "options": {

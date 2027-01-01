@@ -1,36 +1,42 @@
 {
+  "application_credentials": {
+    "description": "Home Assistant meldet sich über deine eigene Anwendung bei Träwelling an:\n\n1. Öffne [Träwelling → Einstellungen → Anwendungen]({applications_url}) und wähle **Anwendung erstellen**.\n2. Name: z. B. `Home Assistant`\n3. Weiterleitungs-URL: `{redirect_url}`\n4. **Vertraulich** eingeschaltet lassen, Webhooks werden nicht gebraucht.\n5. Client-ID und Client-Secret hier eintragen. Das Secret zeigt Träwelling nur einmal an."
+  },
   "config": {
     "step": {
-      "user": {
-        "title": "Träwelling verbinden",
-        "description": "Erstelle unter traewelling.de → Einstellungen → API/Anwendungen einen persönlichen Access Token mit den Scopes read-statuses, read-statistics sowie (für Check-in und Likes) write-statuses und write-likes.",
+      "pick_implementation": {
+        "title": "Anwendung auswählen",
         "data": {
-          "token": "Access Token",
-          "base_url": "Instanz-URL"
+          "implementation": "Anmeldedaten"
         }
       },
       "reauth_confirm": {
-        "title": "Token erneuern",
-        "data": {
-          "token": "Access Token"
-        }
-      },
-      "reconfigure": {
-        "title": "Token ändern",
-        "description": "Neuen Access Token eintragen, z. B. einen, der zusätzlich den Scope write-statuses für den Check-in hat.",
-        "data": {
-          "token": "Access Token"
-        }
+        "title": "Träwelling neu verbinden",
+        "description": "Die Anmeldung für „{title}“ ist abgelaufen oder wurde widerrufen. Falls du bisher einen Access Token benutzt hast: Träwelling stellt diese ein, die Anmeldung läuft jetzt über deine eigene Träwelling-Anwendung. Entitäten und Verlauf bleiben erhalten."
       }
-    },
-    "error": {
-      "cannot_connect": "Verbindung zu Träwelling fehlgeschlagen.",
-      "invalid_auth": "Token ungültig oder ohne ausreichende Berechtigungen."
     },
     "abort": {
       "already_configured": "Dieses Träwelling-Konto ist bereits eingerichtet.",
-      "reauth_successful": "Token aktualisiert.",
-      "reconfigure_successful": "Token aktualisiert."
+      "reauth_successful": "Träwelling-Konto verbunden.",
+      "wrong_account": "Du bist bei Träwelling mit einem anderen Konto angemeldet als dem von „{title}“. Melde dich dort mit dem richtigen Konto an und versuche es erneut.",
+      "invalid_auth": "Träwelling hat den Zugriff abgelehnt.",
+      "cannot_connect": "Verbindung zu Träwelling fehlgeschlagen.",
+      "missing_configuration": "Die Anmeldung ist nicht verfügbar. Starte Home Assistant neu.",
+      "missing_credentials": "Es fehlen noch die Anmeldedaten (Client-ID und Secret) deiner Träwelling-Anwendung.",
+      "authorize_url_timeout": "Zeitüberschreitung beim Erzeugen der Anmelde-Adresse.",
+      "no_url_available": "Keine Adresse für Home Assistant bekannt. [Hilfe]({docs_url})",
+      "user_rejected_authorize": "Die Freigabe wurde bei Träwelling abgelehnt: {error}",
+      "oauth_error": "Träwelling hat eine ungültige Antwort geliefert.",
+      "oauth_timeout": "Zeitüberschreitung bei der Anmeldung.",
+      "oauth_unauthorized": "Träwelling hat Client-ID oder Client-Secret abgelehnt.",
+      "oauth_failed": "Die Anmeldung bei Träwelling ist fehlgeschlagen.",
+      "oauth_implementation_unavailable": "Die Anmeldedaten sind gerade nicht verfügbar."
+    }
+  },
+  "issues": {
+    "legacy_token": {
+      "title": "Träwelling: Umstellung auf die neue Anmeldung nötig",
+      "description": "„{title}“ benutzt noch einen direkt erzeugten Access Token. Träwelling stellt diese Tokens ein.\n\nSo stellst du um: **Einstellungen → Geräte & Dienste → Träwelling → ⋮ → Neu konfigurieren**. Dabei legst du einmalig eine eigene Anwendung bei Träwelling an. Entitäten, Verlauf und Karten bleiben erhalten."
     }
   },
   "options": {

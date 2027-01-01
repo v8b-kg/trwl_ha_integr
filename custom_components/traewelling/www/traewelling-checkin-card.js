@@ -16,7 +16,7 @@
  */
 
 const DOMAIN = "traewelling";
-const VERSION = "1.9.6";
+const VERSION = "2.0.0";
 
 const TYPES = [
   ["", "Alle"],

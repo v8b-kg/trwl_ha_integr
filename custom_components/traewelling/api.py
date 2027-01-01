@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote
@@ -38,6 +39,24 @@ TTL_STATION_HISTORY = 10 * 60
 TTL_TICKETS = 10 * 60
 TTL_DEPARTURES = 20
 TTL_TRIP = 30
+
+
+# Liefert vor jeder Anfrage einen gültigen Zugriffstoken.
+TokenSource = Callable[[], Awaitable[str]]
+
+
+def static_token(token: str) -> TokenSource:
+    """Token-Quelle für einen festen Token."""
+
+    async def source() -> str:
+        return token
+
+    return source
+
+
+def build_user_agent(version: Any, username: str | None = None) -> str:
+    user = f"; @{username}" if username else ""
+    return f"trwl-ha-integration/{version or '0'} (Home Assistant; {USER_AGENT_CONTACT}{user})"
 
 
 class TraewellingError(Exception):
@@ -130,7 +149,7 @@ class TraewellingApi:
     def __init__(
         self,
         session: ClientSession,
-        token: str,
+        token: TokenSource,
         base_url: str = DEFAULT_BASE_URL,
         username: str | None = None,
         version: str = "0",
@@ -148,8 +167,7 @@ class TraewellingApi:
 
     @property
     def user_agent(self) -> str:
-        user = f"; @{self._username}" if self._username else ""
-        return f"trwl-ha-integration/{self._version} (Home Assistant; {USER_AGENT_CONTACT}{user})"
+        return build_user_agent(self._version, self._username)
 
     @property
     def rate_limited_for(self) -> float:
@@ -212,7 +230,7 @@ class TraewellingApi:
         if remaining > 0:
             raise TraewellingRateLimitError(remaining)
         headers = {
-            "Authorization": f"Bearer {self._token}",
+            "Authorization": f"Bearer {await self._token()}",
             "Accept": "application/json",
             "User-Agent": self.user_agent,
         }
