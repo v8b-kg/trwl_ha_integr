@@ -167,3 +167,75 @@ like:
       default: true
       selector:
         boolean:
+
+get_recent_checkins:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: traewelling
+
+get_checkin:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: traewelling
+    status_uuid:
+      required: true
+      example: b0000000-0000-4000-8000-123456789abc
+      selector:
+        text:
+
+update_checkin:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: traewelling
+    status_uuid:
+      required: true
+      example: b0000000-0000-4000-8000-123456789abc
+      selector:
+        text:
+    origin_stop:
+      example: b0000000-0000-4000-8000-123456789abc
+      selector:
+        text:
+    destination_stop:
+      example: b0000000-0000-4000-8000-123456789abc
+      selector:
+        text:
+    body:
+      selector:
+        text:
+          multiline: true
+    visibility:
+      selector:
+        select:
+          options:
+            - public
+            - unlisted
+            - followers
+            - private
+            - authenticated
+            - trusted
+    business:
+      selector:
+        select:
+          options:
+            - private
+            - business
+            - commute
+    manual_departure:
+      example: "2027-01-01 14:35:00"
+      selector:
+        text:
+    manual_arrival:
+      example: "2027-01-01 14:35:00"
+      selector:
+        text:
+    ticket_id:
+      example: b0000000-0000-4000-8000-123456789abc
+      selector:
+        text:

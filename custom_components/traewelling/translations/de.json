@@ -204,6 +204,76 @@
           "description": "An = liken, aus = Like zurücknehmen."
         }
       }
+    },
+    "get_recent_checkins": {
+      "name": "Letzte Check-ins abrufen",
+      "description": "Deine letzten 5 Check-ins mit Abfahrt in den letzten 7 Tagen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konto",
+          "description": "Träwelling-Konto (optional)."
+        }
+      }
+    },
+    "get_checkin": {
+      "name": "Check-in abrufen",
+      "description": "Ein eigener Check-in mit allen Halten der Fahrt, zum Bearbeiten.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konto",
+          "description": "Träwelling-Konto (optional)."
+        },
+        "status_uuid": {
+          "name": "Check-in",
+          "description": "UUID des Check-ins (aus „Letzte Check-ins abrufen“)."
+        }
+      }
+    },
+    "update_checkin": {
+      "name": "Check-in bearbeiten",
+      "description": "Ändert einen eigenen Check-in. Nicht genannte Angaben bleiben, wie sie sind.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konto",
+          "description": "Träwelling-Konto (optional)."
+        },
+        "status_uuid": {
+          "name": "Check-in",
+          "description": "UUID des Check-ins (aus „Letzte Check-ins abrufen“)."
+        },
+        "origin_stop": {
+          "name": "Einstieg",
+          "description": "UUID des Halts (aus „Check-in abrufen“)."
+        },
+        "destination_stop": {
+          "name": "Ausstieg",
+          "description": "UUID des Halts (aus „Check-in abrufen“), muss nach dem Einstieg liegen."
+        },
+        "body": {
+          "name": "Statustext",
+          "description": "Höchstens 280 Zeichen, leer = Text entfernen."
+        },
+        "visibility": {
+          "name": "Sichtbarkeit",
+          "description": "Wer den Status sehen darf."
+        },
+        "business": {
+          "name": "Reiseart",
+          "description": "Privat, geschäftlich oder Pendeln."
+        },
+        "manual_departure": {
+          "name": "Tatsächliche Abfahrt",
+          "description": "Datum und Uhrzeit, leer = Angabe entfernen. Wird der Einstieg geändert, entfällt die alte Angabe."
+        },
+        "manual_arrival": {
+          "name": "Tatsächliche Ankunft",
+          "description": "Datum und Uhrzeit, leer = Angabe entfernen. Wird der Ausstieg geändert, entfällt die alte Angabe."
+        },
+        "ticket_id": {
+          "name": "Fahrkarte",
+          "description": "ID der Fahrkarte, leer = Fahrkarte entfernen."
+        }
+      }
     }
   }
 }

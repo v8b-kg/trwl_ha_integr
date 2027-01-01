@@ -204,6 +204,76 @@
           "description": "On = like, off = remove like."
         }
       }
+    },
+    "get_recent_checkins": {
+      "name": "Get recent check-ins",
+      "description": "Your last 5 check-ins that departed within the last 7 days.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Träwelling account (optional)."
+        }
+      }
+    },
+    "get_checkin": {
+      "name": "Get check-in",
+      "description": "One of your check-ins with all stops of the trip, for editing.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Träwelling account (optional)."
+        },
+        "status_uuid": {
+          "name": "Check-in",
+          "description": "UUID of the check-in (from “Get recent check-ins”)."
+        }
+      }
+    },
+    "update_checkin": {
+      "name": "Edit check-in",
+      "description": "Changes one of your check-ins. Anything you leave out stays as it is.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Träwelling account (optional)."
+        },
+        "status_uuid": {
+          "name": "Check-in",
+          "description": "UUID of the check-in (from “Get recent check-ins”)."
+        },
+        "origin_stop": {
+          "name": "Boarding stop",
+          "description": "UUID of the stop (from “Get check-in”)."
+        },
+        "destination_stop": {
+          "name": "Exit stop",
+          "description": "UUID of the stop (from “Get check-in”), must come after the boarding stop."
+        },
+        "body": {
+          "name": "Status text",
+          "description": "Up to 280 characters, empty = remove the text."
+        },
+        "visibility": {
+          "name": "Visibility",
+          "description": "Who can see the status."
+        },
+        "business": {
+          "name": "Travel type",
+          "description": "Private, business or commute."
+        },
+        "manual_departure": {
+          "name": "Actual departure",
+          "description": "Date and time, empty = remove. Changing the boarding stop drops the old value."
+        },
+        "manual_arrival": {
+          "name": "Actual arrival",
+          "description": "Date and time, empty = remove. Changing the exit stop drops the old value."
+        },
+        "ticket_id": {
+          "name": "Ticket",
+          "description": "ID of the ticket, empty = remove the ticket."
+        }
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-# 🚆 Träwelling für Home Assistant · v2.0.0
+# 🚆 Träwelling für Home Assistant · v2.1.0
 
 Custom Integration für [traewelling.de](https://traewelling.de): deine laufende
 Fahrt, die Fahrten deiner Freunde, deine Reisestatistiken – und Check-in direkt
@@ -21,6 +21,7 @@ aus dem Dashboard.
 - **Nächste Fahrt & Anschlüsse** – eingecheckte Fahrten, die in der nächsten Stunde starten, erscheinen als „Bald unterwegs“; dahinter die ganze eingecheckte Reisekette (Anschluss → Anschluss → …) mit Live-Umstiegszeiten aus Plan- und Echtzeitdaten
 - **Freunde unterwegs** – alle gerade laufenden und bald startenden Fahrten der Accounts, denen du folgst, mit Link zum Profil
 - **Check-in-Karte** – Station suchen (oder per Standort), Live-Abfahrten mit Verspätung und Gleis, Ausstieg wählen, Fahrkarte (z. B. BahnCard 100) hinterlegen, einchecken – auch als Anschluss während einer laufenden Fahrt
+- **Check-ins bearbeiten** – Einstieg, Ausstieg, Statustext, Fahrkarte und mehr deiner letzten 5 Check-ins direkt in der Check-in-Karte ändern
 - **Freunde-Karte** – laufende und bald startende Fahrten deiner Freunde im selben Design wie die eigene Fahrt („in 15 min“, „Danach: …“), Name antippen → Profil, ❤️ Like direkt aus der Karte
 - **Statistik-Karte** – Kennzahlen für Woche, Monat, Jahr und gesamt, Balkendiagramm der letzten 12 Monate (Check-ins/km), längste Fahrt, Favoriten, Freunde-Rangliste
 - **Favoriten** – Lieblingsstationen, -linien und -strecken des laufenden Jahres (in der Statistik-Karte)
@@ -200,6 +201,8 @@ location_entity: device_tracker.mein_handy            # Standortquelle, sonst au
 5. **Bald unterwegs** → steht eine eingecheckte Fahrt in der nächsten Stunde an, zeigt die Karte sie mit „Abfahrt in X min“
 6. **Unterwegs** → die Karte zeigt deine laufende Fahrt mit Fortschrittsbalken, der nächsten Fahrt (allen eingecheckten Anschlüssen samt Umstiegszeit (grün/gelb/rot, ● = Echtzeit) und dem Button „Anschluss ab … einchecken“ – der öffnet direkt die Abfahrten am Ziel der letzten Fahrt ab deren Ankunftszeit
 
+**Check-ins bearbeiten:** Über „Letzte Check-ins bearbeiten“ listet die Karte deine letzten 5 Check-ins, deren Abfahrt höchstens 7 Tage her ist. Ändern lassen sich Einstieg und Ausstieg (alle Halte der Fahrt), Statustext, Fahrkarte, Sichtbarkeit, Reiseart und die tatsächlichen Zeiten. Wechselst du den Halt, entfällt die dafür eingetragene tatsächliche Zeit. Entfernung und Punkte berechnet Träwelling neu.
+
 **Fahrkarte:** Die Karte listet deine Träwelling-Fahrkarten, die am Reisetag gültig sind, und schlägt die zuletzt genutzte vor – solange sie noch gültig ist. Abgelaufene Fahrkarten tauchen nicht auf. Hast du keine Fahrkarten angelegt, bleibt das Feld ausgeblendet.
 
 Ein angefangener Check-in wird nie unterbrochen – auch nicht, wenn sich im Hintergrund der Fahrtstatus ändert oder Home Assistant die Karte neu aufbaut.
@@ -266,6 +269,9 @@ nur noch der laufende Monat abgefragt.
 | `traewelling.get_departures` | ✅ | `station_id`, optional `when`, `travel_type` |
 | `traewelling.get_trip` | ✅ | `trip_id`, `line_name` → alle Halte |
 | `traewelling.checkin` | optional | `trip_id`, `line_name`, `start_id`, `destination_id`, `departure`, `arrival`, optional `body`, `visibility`, `business`, `toot`, `ticket_id` |
+| `traewelling.get_recent_checkins` | ✅ | deine letzten 5 Check-ins der letzten 7 Tage |
+| `traewelling.get_checkin` | ✅ | `status_uuid` → Angaben zum Check-in und alle Halte der Fahrt |
+| `traewelling.update_checkin` | optional | `status_uuid`, dazu nur was sich ändert: `origin_stop`, `destination_stop`, `body`, `visibility`, `business`, `manual_departure`, `manual_arrival`, `ticket_id` |
 | `traewelling.like` | optional | `status_id`, optional `like` (Standard `true`, `false` = Like zurücknehmen) |
 | `traewelling.get_tickets` | ✅ | optional `date` → am Tag gültige Fahrkarten + `suggested` (zuletzt genutzte, falls gültig) |
 
@@ -504,6 +510,10 @@ Entity-IDs an deine Installation anpassen.
 | `POST /api/v1/trains/checkin` | `write-statuses` |
 | `GET /api/v1/tickets?validOn=` | – |
 | `PUT /api/v1/statuses/{id}/tickets` | `write-statuses` |
+| `GET /api/v1/status` (eigene Check-ins der letzten 7 Tage) | `read-statuses` |
+| `GET /api/v1/stopovers/{trip}` | `read-statuses` |
+| `GET /api/v2/statuses/{uuid}` | `read-statuses` |
+| `PUT /api/v2/statuses/{uuid}` | `write-statuses` |
 | `POST`/`DELETE /api/v1/status/{id}/like` | `write-likes` |
 
 ## 🤝 Fair Use
@@ -574,6 +584,7 @@ verbunden. Wenn du Träwelling unterstützen möchtest:
 
 ## 📝 Changelog
 
+- **2.1.0** – ✏️ Check-ins bearbeiten: Die Check-in-Karte listet deine letzten 5 Check-ins der letzten 7 Tage und ändert Einstieg, Ausstieg, Statustext, Fahrkarte, Sichtbarkeit, Reiseart und tatsächliche Zeiten · 🧩 Neue Services `get_recent_checkins`, `get_checkin` und `update_checkin`
 - **2.0.0** – 🔐 Anmeldung per OAuth 2.0 über deine eigene Träwelling-Anwendung (Client-ID/Secret, mit PKCE und automatischer Token-Erneuerung) statt eingefügtem Access Token, weil Träwelling direkt erzeugte Tokens einstellt · 🔁 Bestehende Einrichtung über „Neu konfigurieren“ umstellen, Entitäten und Verlauf bleiben erhalten · 🛠️ Hinweis unter Reparaturen, solange noch ein alter Token benutzt wird · ➖ Eigene Instanz-URL entfällt · ⬆️ Benötigt Home Assistant 2025.8
 - **1.9.6** – 🩹 Anpassung an die geänderte Träwelling-API: Freunde-Karte zeigt wieder Name und Profilbild (statt „?“), die eigene Fahrt taucht nicht mehr unter „Freunde unterwegs“ auf und wird wieder als eigene erkannt (Reisekette, Anschlüsse, Fahrkarte) · Stationsnamen und -IDs kommen aus dem neuen `station`-Objekt (das alte Feld am Halt entfällt zum 30.11.2026) · Verspätung in der Abfahrtstafel wird aus Plan- und Echtzeit berechnet · Warnung im Log, sobald Träwelling das Abschalten eines genutzten Endpunkts ankündigt · 🐛 Reisezwecke in der Statistik heißen wieder „Privat/Geschäftlich/Pendeln“ statt „None“ · Check-in-Konflikt nennt die Fahrt, mit der er kollidiert · Abfahrtstafel zeigt nur Verkehrsmittel-Filter, die es an der Station gibt · Güterzug als Verkehrsmittel · ➕ Sichtbarkeit „Vertraute Nutzer“ beim Check-in
 - **1.9.5** – 🔄 Update-Hinweise in Home Assistant: jede Version wird automatisch als GitHub-Release veröffentlicht (mit Changelog), HACS meldet sie unter Einstellungen → Updates · HACS bietet damit fertige Versionen an statt halb hochgeladener Zwischenstände

@@ -16,7 +16,7 @@
  */
 
 const DOMAIN = "traewelling";
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 
 const TYPES = [
   ["", "Alle"],
@@ -55,6 +55,8 @@ const deDate = (v) => {
   const [y, m, d] = String(v).slice(0, 10).split("-");
   return y && m && d ? `${d}.${m}.${y}` : String(v);
 };
+/** Date → Wert für <input type="datetime-local"> in Ortszeit. */
+const localInput = (d) => (d ? `${isoDay(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}` : "");
 const hhmm = (d) => (d ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "–");
 const delayMin = (planned, real) => {
   const p = toDate(planned), r = toDate(real);
@@ -273,7 +275,7 @@ class TraewellingCheckinCard extends HTMLElement {
 
   _initialState() {
     return {
-      step: "start", // start | departures | destination | confirm | done
+      step: "start", // start | departures | destination | confirm | done | edit-list | edit
       loading: false,
       error: null,
       query: "",
@@ -294,6 +296,9 @@ class TraewellingCheckinCard extends HTMLElement {
       result: null,
       tickets: null, // null = lädt, sonst { available, tickets, suggested }
       ticketsDate: null,
+      edits: null, // letzte Check-ins zum Bearbeiten
+      edit: null, // Check-in, der gerade bearbeitet wird
+      notice: null,
       ticketId: undefined, // undefined = noch nicht gewählt → Vorschlag übernehmen
     };
   }
@@ -662,13 +667,15 @@ class TraewellingCheckinCard extends HTMLElement {
   }
 
   async _loadTickets() {
-    const day = isoDay(toDate(this._s.departure?.planned)) || isoDay(new Date());
+    const planned = this._s.step === "edit" ? this._s.edit?.departure : this._s.departure?.planned;
+    const day = isoDay(toDate(planned)) || isoDay(new Date());
     if (this._s.tickets && this._s.ticketsDate === day) return;
     this._s.tickets = null;
     this._s.ticketsDate = day;
     this._render();
     try {
       const r = await this._call("get_tickets", { date: day });
+      if (this._s.ticketsDate !== day) return; // inzwischen andere Fahrt gewählt
       const list = r.tickets || [];
       this._s.tickets = { available: r.available !== false, tickets: list };
       if (this._s.ticketId === undefined) {
@@ -682,7 +689,105 @@ class TraewellingCheckinCard extends HTMLElement {
       this._s.tickets = { available: false, tickets: [], error: err?.message || String(err) };
       if (this._s.ticketId === undefined) this._s.ticketId = "";
     }
-    if (this._s.step === "confirm") this._render();
+    if (["confirm", "edit"].includes(this._s.step)) this._render();
+  }
+
+  // ------------------------------------------------------------------ //
+  // Check-ins bearbeiten
+  // ------------------------------------------------------------------ //
+
+  async _openEdits(notice = null) {
+    clearInterval(this._timers.live);
+    this._s.step = "edit-list";
+    this._s.edit = null;
+    this._s.edits = null;
+    this._s.notice = notice;
+    const s = this._s;
+    await this._run(async () => {
+      s.edits = (await this._call("get_recent_checkins")).checkins || [];
+    });
+  }
+
+  async _openEdit(i) {
+    const item = this._s.edits?.[i];
+    if (!item) return;
+    const s = this._s;
+    s.notice = null;
+    await this._run(async () => {
+      const r = await this._call("get_checkin", { status_uuid: item.status_uuid });
+      if (this._s !== s || s.step !== "edit-list") return; // inzwischen abgebrochen
+      if (!r.stops?.length) throw new Error("Träwelling liefert zu dieser Fahrt keine Halte.");
+      s.edit = {
+        old: r,
+        departure: item.departure,
+        origin: r.origin_stop,
+        destination: r.destination_stop,
+        manualDep: localInput(toDate(r.manual_departure)),
+        manualArr: localInput(toDate(r.manual_arrival)),
+      };
+      s.body = r.body || "";
+      s.visibility = r.visibility || "public";
+      s.business = r.business || "private";
+      s.ticketId = r.ticket?.id || "";
+      s.tickets = null;
+      s.ticketsDate = null;
+      s.step = "edit";
+    });
+    if (this._s === s && s.step === "edit") this._loadTickets();
+  }
+
+  /** Ein-/Ausstieg geändert: manuelle Zeit gilt nicht mehr, Reihenfolge prüfen. */
+  _pickEditStop(which, uuid) {
+    const e = this._s.edit;
+    if (!e) return;
+    e[which] = uuid;
+    const same = uuid === e.old[`${which}_stop`];
+    if (which === "origin") e.manualDep = same ? localInput(toDate(e.old.manual_departure)) : "";
+    else e.manualArr = same ? localInput(toDate(e.old.manual_arrival)) : "";
+    const at = (id) => e.old.stops.findIndex((x) => x.uuid === id);
+    if (at(e.destination) <= at(e.origin)) {
+      e.destination = "";
+      e.manualArr = "";
+    }
+    this._render();
+  }
+
+  /** Nur das senden, was wirklich geändert wurde. */
+  _editChanges() {
+    const s = this._s;
+    const e = s.edit;
+    const old = e.old;
+    const data = {};
+    if (e.origin !== old.origin_stop) data.origin_stop = e.origin;
+    if (e.destination !== old.destination_stop) data.destination_stop = e.destination;
+    if (s.body.trim() !== (old.body || "").trim()) data.body = s.body;
+    if (s.visibility !== (old.visibility || "public")) data.visibility = s.visibility;
+    if (s.business !== (old.business || "private")) data.business = s.business;
+    const time = (key, value, before) => {
+      if (value !== localInput(toDate(before))) data[key] = value ? new Date(value).toISOString() : "";
+    };
+    time("manual_departure", e.manualDep, old.manual_departure);
+    time("manual_arrival", e.manualArr, old.manual_arrival);
+    if (s.tickets?.available && s.ticketId !== (old.ticket?.id || "")) data.ticket_id = s.ticketId;
+    return data;
+  }
+
+  async _saveEdit() {
+    const s = this._s;
+    if (!s.edit?.destination) return;
+    const data = this._editChanges();
+    if (!Object.keys(data).length) return this._openEdits("Es gab nichts zu ändern.");
+    let result = null;
+    await this._run(async () => {
+      result = await this._call("update_checkin", { status_uuid: s.edit.old.status_uuid, ...data });
+    });
+    if (!result || this._s !== s) return;
+    const km =
+      typeof result.distance_m === "number"
+        ? `, ${(result.distance_m / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 })} km`
+        : "";
+    const ticket = result.ticket_error ? ` ⚠️ Die Fahrkarte wurde nicht geändert: ${result.ticket_error}` : "";
+    await this._openEdits(`✅ Gespeichert: ${result.origin} → ${result.destination}${km}.${ticket}`);
   }
 
   async _checkin() {
@@ -720,7 +825,7 @@ class TraewellingCheckinCard extends HTMLElement {
   }
 
   _back() {
-    const order = { departures: "start", destination: "departures", confirm: "destination" };
+    const order = { departures: "start", destination: "departures", confirm: "destination", edit: "edit-list" };
     const prev = order[this._s.step];
     if (!prev) return this._reset();
     if (prev === "start") return this._reset();
@@ -784,6 +889,15 @@ class TraewellingCheckinCard extends HTMLElement {
       case "stop":
         this._pickStop(i);
         break;
+      case "edits":
+        this._openEdits();
+        break;
+      case "edit":
+        this._openEdit(i);
+        break;
+      case "save":
+        this._saveEdit();
+        break;
       case "checkin":
         this._checkin();
         break;
@@ -806,6 +920,8 @@ class TraewellingCheckinCard extends HTMLElement {
       const c = this.shadowRoot.getElementById("count");
       if (c) c.textContent = `${t.value.length}/280`;
     }
+    if (t.id === "manual-dep" && this._s.edit) this._s.edit.manualDep = t.value;
+    if (t.id === "manual-arr" && this._s.edit) this._s.edit.manualArr = t.value;
   }
 
   _onChange(ev) {
@@ -813,6 +929,8 @@ class TraewellingCheckinCard extends HTMLElement {
     if (t.id === "visibility") this._s.visibility = t.value;
     if (t.id === "business") this._s.business = t.value;
     if (t.id === "ticket") this._s.ticketId = t.value;
+    if (t.id === "edit-origin") this._pickEditStop("origin", t.value);
+    if (t.id === "edit-destination") this._pickEditStop("destination", t.value);
   }
 
   // ------------------------------------------------------------------ //
@@ -865,6 +983,12 @@ class TraewellingCheckinCard extends HTMLElement {
         break;
       case "done":
         body = this._renderDone();
+        break;
+      case "edit-list":
+        body = this._renderEditList();
+        break;
+      case "edit":
+        body = this._renderEdit();
         break;
       default:
         body = this._renderStart();
@@ -953,6 +1077,7 @@ class TraewellingCheckinCard extends HTMLElement {
         <button class="chip wide" data-a="nearby">
           <ha-icon icon="mdi:crosshairs-gps"></ha-icon> Station in meiner Nähe
         </button>
+        ${this._editButton()}
       </div>
       <div id="results" class="list">${this._resultsHtml()}</div>`;
   }
@@ -1077,13 +1202,102 @@ class TraewellingCheckinCard extends HTMLElement {
     if (t === null) {
       return `<label class="field"><span>🎫 Fahrkarte</span><select disabled><option>Lade Fahrkarten …</option></select></label>`;
     }
-    if (!t.available || !t.tickets.length) return "";
+    if (!t.available || !(t.tickets.length || (this._s.step === "edit" && this._s.edit.old.ticket))) return "";
+    // Beim Bearbeiten: die bisherige Fahrkarte auch dann anbieten, wenn sie nicht mehr gültig ist.
+    const current = this._s.step === "edit" ? this._s.edit.old.ticket : null;
+    const list = current && !t.tickets.some((x) => x.id === current.id) ? [current, ...t.tickets] : t.tickets;
     const label = (x) =>
       `${esc(x.name)} · ${x.valid_until ? `gültig bis ${esc(deDate(x.valid_until))}` : "unbefristet"}`;
     const opts = [`<option value="" ${!this._s.ticketId ? "selected" : ""}>Keine Fahrkarte</option>`]
-      .concat(t.tickets.map((x) => `<option value="${esc(x.id)}" ${x.id === this._s.ticketId ? "selected" : ""}>${label(x)}</option>`))
+      .concat(list.map((x) => `<option value="${esc(x.id)}" ${x.id === this._s.ticketId ? "selected" : ""}>${label(x)}</option>`))
       .join("");
     return `<label class="field"><span>🎫 Fahrkarte</span><select id="ticket">${opts}</select></label>`;
+  }
+
+  _editButton() {
+    return `<button class="chip wide" data-a="edits">
+          <ha-icon icon="mdi:pencil"></ha-icon> Letzte Check-ins bearbeiten
+        </button>`;
+  }
+
+  _renderEditList() {
+    const { edits, notice, loading } = this._s;
+    const rows = !edits
+      ? `<div class="hint">${loading ? "Lade Check-ins …" : ""}</div>`
+      : edits.length
+        ? edits
+            .map((c, i) => {
+              const [bg, fg] = lineColor({ product: c.category });
+              const dep = toDate(c.departure);
+              return `
+            <button class="row" data-a="edit" data-i="${i}" ${loading ? "disabled" : ""}>
+              <span class="time">
+                <b>${hhmm(dep)}</b>
+                <small>${dep ? dep.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) : ""}</small>
+              </span>
+              <span class="badge" style="background:${esc(bg)};color:${esc(fg)}">${esc(c.line_name)}</span>
+              <span class="grow">${esc(c.origin)} → ${esc(c.destination)}</span>
+              <ha-icon class="chev" icon="mdi:pencil"></ha-icon>
+            </button>`;
+            })
+            .join("")
+        : `<div class="hint">Keine Check-ins in den letzten 7 Tagen.</div>`;
+    return `
+      <div class="head">
+        <button class="icon" data-a="reset" title="Zurück"><ha-icon icon="mdi:arrow-left"></ha-icon></button>
+        <span class="title grow">Check-ins bearbeiten</span>
+      </div>
+      ${notice ? `<div class="sub">${esc(notice)}</div>` : ""}
+      <div class="sub">Deine letzten 5 Check-ins der letzten 7 Tage</div>
+      <div class="list">${rows}</div>`;
+  }
+
+  _renderEdit() {
+    const s = this._s;
+    const e = s.edit;
+    const { old } = e;
+    const [bg, fg] = lineColor({ product: old.category });
+    const from = old.stops.findIndex((x) => x.uuid === e.origin);
+    const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("");
+    const stops = (list, cur, time) =>
+      opt(
+        list.map((x) => [esc(x.uuid), `${hhmm(toDate(time(x)))} ${esc(x.name)}${x.cancelled ? " (entfällt)" : ""}`]),
+        cur
+      );
+    return `
+      <div class="head">
+        <button class="icon" data-a="back" title="Zurück"><ha-icon icon="mdi:arrow-left"></ha-icon></button>
+        <span class="badge" style="background:${esc(bg)};color:${esc(fg)}">${esc(old.line_name)}</span>
+        <span class="title grow">Check-in bearbeiten</span>
+        <a class="chip" href="${esc(old.url)}" target="_blank" rel="noopener">Status</a>
+      </div>
+      <div class="pad">
+        <label class="field"><span>Einstieg</span>
+          <select id="edit-origin">${stops(old.stops.slice(0, -1), e.origin, (x) => x.departure_planned || x.arrival_planned)}</select>
+        </label>
+        <label class="field"><span>Ausstieg</span>
+          <select id="edit-destination">
+            ${e.destination ? "" : `<option value="" selected disabled>Bitte wählen …</option>`}
+            ${stops(old.stops.slice(from + 1), e.destination, (x) => x.arrival_planned || x.departure_planned)}
+          </select>
+        </label>
+        <label class="field">
+          <span>Statustext (optional) <small id="count">${s.body.length}/280</small></span>
+          <textarea id="body" maxlength="280" rows="2">${esc(s.body)}</textarea>
+        </label>
+        ${this._ticketField()}
+        <div class="two">
+          <label class="field"><span>Sichtbarkeit</span><select id="visibility" ${old.visibility_locked ? "disabled" : ""}>${opt(VISIBILITY, s.visibility)}</select></label>
+          <label class="field"><span>Reiseart</span><select id="business">${opt(BUSINESS, s.business)}</select></label>
+        </div>
+        <div class="two">
+          <label class="field"><span>Tatsächliche Abfahrt (optional)</span><input id="manual-dep" type="datetime-local" value="${esc(e.manualDep)}"></label>
+          <label class="field"><span>Tatsächliche Ankunft (optional)</span><input id="manual-arr" type="datetime-local" value="${esc(e.manualArr)}"></label>
+        </div>
+        <button class="primary" data-a="save" ${s.loading || !e.destination ? "disabled" : ""}>
+          <ha-icon icon="mdi:content-save"></ha-icon> Änderungen speichern
+        </button>
+      </div>`;
   }
 
   _renderDone() {
@@ -1162,6 +1376,7 @@ class TraewellingCheckinCard extends HTMLElement {
         <button class="chip wide" data-a="connection">
           <ha-icon icon="mdi:plus"></ha-icon><span class="ell">${this._connectionLabel()}</span>
         </button>
+        ${this._editButton()}
       </div>`;
   }
 
@@ -1179,6 +1394,7 @@ class TraewellingCheckinCard extends HTMLElement {
         <button class="chip wide" data-a="connection">
           <ha-icon icon="mdi:swap-horizontal"></ha-icon><span class="ell">${this._connectionLabel()}</span>
         </button>
+        ${this._editButton()}
       </div>`;
   }
 }
@@ -1228,7 +1444,7 @@ const STYLE = `<style>
   .line-v { width: 2px; height: 14px; margin: 3px 0 3px 18px; background: var(--divider-color); }
   .field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: .9em; color: var(--secondary-text-color); }
   .field span { display: flex; justify-content: space-between; }
-  textarea, select { font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--secondary-background-color); border: 1px solid var(--divider-color); border-radius: 10px; padding: 10px; }
+  textarea, select, .field input { min-width: 0; box-sizing: border-box; font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--secondary-background-color); border: 1px solid var(--divider-color); border-radius: 10px; padding: 10px; }
   textarea { resize: vertical; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .primary { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 16px; padding: 13px; border-radius: 12px; background: var(--primary-color); color: var(--text-primary-color, #fff); font-weight: 600; font-size: 1.05em; }

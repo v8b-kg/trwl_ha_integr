@@ -1,4 +1,4 @@
-"""Schmaler Client für die Träwelling-REST-API (v1)."""
+"""Schmaler Client für die Träwelling-REST-API (v1, zum Bearbeiten v2)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
 from aiohttp import ClientError, ClientSession
 
@@ -138,6 +139,12 @@ def _as_dict(payload: Any) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _ident(status_id: Any) -> str:
+    """Status-ID für den Pfad: Zahl oder UUID, alles andere ist ein Fehler."""
+    text = str(status_id)
+    return text if text.isdecimal() else str(UUID(text))
+
+
 def _has_next(payload: Any) -> bool:
     links = payload.get("links") if isinstance(payload, dict) else None
     return isinstance(links, dict) and bool(links.get("next"))
@@ -221,6 +228,7 @@ class TraewellingApi:
         *,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
+        version: str = "v1",
     ) -> tuple[int, Any, str]:
         """Eine Anfrage senden → (Status, JSON oder None, Rohtext).
 
@@ -234,7 +242,7 @@ class TraewellingApi:
             "Accept": "application/json",
             "User-Agent": self.user_agent,
         }
-        url = f"{self._base}/api/v1/{path.lstrip('/')}"
+        url = f"{self._base}/api/{version}/{path.lstrip('/')}"
         try:
             async with asyncio.timeout(TIMEOUT):
                 async with self._session.request(
@@ -264,9 +272,15 @@ class TraewellingApi:
         return status, payload, text
 
     async def _get(
-        self, path: str, params: dict[str, Any] | None = None, allow_404: bool = False
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        allow_404: bool = False,
+        version: str = "v1",
     ) -> Any:
-        status, payload, text = await self._request("GET", path, params=params)
+        status, payload, text = await self._request(
+            "GET", path, params=params, version=version
+        )
         if status == 404 and allow_404:
             return None
         if status == 410:
@@ -281,9 +295,12 @@ class TraewellingApi:
         path: str,
         body: dict[str, Any] | None = None,
         conflict_message: str | None = None,
+        version: str = "v1",
     ) -> Any:
         """Schreibende Anfrage. Fachliche Fehler (400/409 …) als CheckinError."""
-        status, payload, _text = await self._request(method, path, body=body)
+        status, payload, _text = await self._request(
+            method, path, body=body, version=version
+        )
         if status == 409:
             raise TraewellingCheckinError(
                 conflict_message or _conflict_message(payload)
@@ -355,7 +372,7 @@ class TraewellingApi:
 
     async def async_get_status(self, status_id: Any) -> dict[str, Any] | None:
         """GET /status/{id} – ein einzelner Status (None = gelöscht/nicht sichtbar)."""
-        return _as_dict(await self._get(f"status/{int(status_id)}", allow_404=True))
+        return _as_dict(await self._get(f"status/{_ident(status_id)}", allow_404=True))
 
     async def async_get_statistics_overview(
         self, date_from: str, date_to: str
@@ -484,6 +501,53 @@ class TraewellingApi:
             self.invalidate_own()
 
     # ------------------------------------------------------------------ #
+    # Check-ins bearbeiten (read-statuses / write-statuses)
+    # ------------------------------------------------------------------ #
+
+    async def async_get_own_statuses(
+        self, user_id: int, date_from: str, pages: int = 3
+    ) -> list[dict[str, Any]]:
+        """GET /status – eigene Check-ins mit Abfahrt ab dem Tag `date_from`.
+
+        20 je Seite, absteigend nach Abfahrt, geblättert wird per Cursor.
+        """
+        params: dict[str, Any] = {"user_id": user_id, "from": date_from}
+        items: list[dict[str, Any]] = []
+        for _ in range(pages):
+            payload = await self._get("status", params=params)
+            items.extend(x for x in _as_list(payload) if isinstance(x, dict))
+            meta = payload.get("meta") if isinstance(payload, dict) else None
+            cursor = meta.get("next_cursor") if isinstance(meta, dict) else None
+            if not cursor:
+                break
+            params = {**params, "cursor": cursor}
+        return items
+
+    async def async_get_status_v2(self, status_uuid: str) -> dict[str, Any] | None:
+        """GET /v2/statuses/{uuid} – Status in der Form, die PUT erwartet."""
+        path = f"statuses/{_ident(status_uuid)}"
+        return _as_dict(await self._get(path, allow_404=True, version="v2"))
+
+    async def async_trip_stopovers(self, trip_uuid: str) -> list[dict[str, Any]]:
+        """GET /stopovers/{trip} – alle Halte einer Fahrt samt UUID."""
+        trip = _ident(trip_uuid)
+        data = _as_dict(await self._get(f"stopovers/{trip}", allow_404=True)) or {}
+        stops = data.get(trip)
+        return [x for x in stops or [] if isinstance(x, dict)]
+
+    async def async_update_status(
+        self, status_uuid: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """PUT /v2/statuses/{uuid} – ersetzt alle Felder des Check-ins."""
+        try:
+            payload = await self._send(
+                "PUT", f"statuses/{_ident(status_uuid)}", body, version="v2"
+            )
+            return _as_dict(payload) or {}
+        finally:
+            self.invalidate_own()
+
+    # ------------------------------------------------------------------ #
     # Fahrkarten
     # ------------------------------------------------------------------ #
 
@@ -496,11 +560,13 @@ class TraewellingApi:
 
         return await self._cached(("tickets", valid_on or ""), TTL_TICKETS, fetch)
 
-    async def async_assign_ticket(self, status_id: int, ticket_id: str | None) -> Any:
+    async def async_assign_ticket(
+        self, status_id: int | str, ticket_id: str | None
+    ) -> Any:
         """PUT /statuses/{id}/tickets – Fahrkarte zuordnen (None = entfernen)."""
         try:
             return await self._send(
-                "PUT", f"statuses/{int(status_id)}/tickets", {"ticketId": ticket_id}
+                "PUT", f"statuses/{_ident(status_id)}/tickets", {"ticketId": ticket_id}
             )
         finally:
             self.invalidate_own()

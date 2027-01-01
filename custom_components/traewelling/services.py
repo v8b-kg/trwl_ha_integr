@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
@@ -31,9 +33,14 @@ from .api import (
 from .const import DOMAIN
 from .coordinator import TraewellingCoordinator
 from .helpers import (
+    arrival,
+    checkin_of,
     delay_minutes,
+    departure,
+    destination_of,
     distance_m,
     first,
+    origin_of,
     parse_dt,
     stop_name,
     stop_station_id,
@@ -122,6 +129,29 @@ LIKE_SCOPE_HINT = (
     "Berechtigung 'write-likes' – bitte das Konto unter Integration → ⋮ → Neu "
     "konfigurieren neu verbinden."
 )
+RECENT_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY): cv.string})
+_UUID = vol.All(cv.string, vol.Coerce(UUID), vol.Coerce(str))
+GET_CHECKIN_SCHEMA = vol.Schema(
+    {vol.Optional(ATTR_ENTRY): cv.string, vol.Required("status_uuid"): _UUID}
+)
+UPDATE_CHECKIN_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_ENTRY): cv.string,
+        vol.Required("status_uuid"): _UUID,
+        vol.Optional("origin_stop"): _UUID,
+        vol.Optional("destination_stop"): _UUID,
+        vol.Optional("body"): vol.All(cv.string, vol.Length(max=280)),
+        vol.Optional("visibility"): vol.In(list(VISIBILITY)),
+        vol.Optional("business"): vol.In(list(BUSINESS)),
+        # Leerer Text = Angabe entfernen.
+        vol.Optional("manual_departure"): vol.Any("", cv.datetime),
+        vol.Optional("manual_arrival"): vol.Any("", cv.datetime),
+        vol.Optional("ticket_id"): vol.Any("", _UUID),
+    }
+)
+# „Zuletzt eingecheckt“ zum Bearbeiten: so viele, Abfahrt höchstens so lange her.
+RECENT_LIMIT = 5
+RECENT_PERIOD = timedelta(days=7)
 TICKETS_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_ENTRY): cv.string,
@@ -261,6 +291,87 @@ def _stop(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _key_of(mapping: dict[str, int], value: Any) -> str | None:
+    return next((k for k, v in mapping.items() if v == value), None)
+
+
+def _recent_checkin(status: dict[str, Any]) -> dict[str, Any]:
+    """Zeile in der Liste „Letzte Check-ins“."""
+    checkin = checkin_of(status) or {}
+    dep, arr = departure(status), arrival(status)
+    return {
+        "status_uuid": status.get("uuid"),
+        "line_name": first(checkin, "lineName", "number"),
+        "category": checkin.get("category"),
+        "origin": stop_name(origin_of(status)),
+        "destination": stop_name(destination_of(status)),
+        "departure": dep.isoformat() if dep else None,
+        "arrival": arr.isoformat() if arr else None,
+    }
+
+
+def _edit_stop(raw: dict[str, Any]) -> dict[str, Any]:
+    return {"uuid": raw.get("uuid"), **_stop(raw)}
+
+
+def _recent(statuses: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """Die zuletzt angelegten Check-ins der letzten Tage, neueste Abfahrt zuerst."""
+    epoch = dt_util.utc_from_timestamp(0)
+    hits = [
+        s
+        for s in statuses
+        if s.get("uuid") and (departure(s) or epoch) >= now - RECENT_PERIOD
+    ]
+    hits.sort(key=lambda s: parse_dt(s.get("createdAt")) or epoch, reverse=True)
+    return sorted(
+        hits[:RECENT_LIMIT], key=lambda s: departure(s) or epoch, reverse=True
+    )
+
+
+def _update_body(
+    status: dict[str, Any], changes: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Bisheriger und neuer Inhalt für PUT /v2/statuses/{uuid}.
+
+    Träwelling ersetzt immer alle Felder, deshalb wird alles Ungenannte aus dem
+    aktuellen Status übernommen (auch Veranstaltung und manuelle Zeiten).
+    """
+    old = {
+        "body": (status.get("body") or {}).get("text"),
+        "business": status.get("business"),
+        "visibility": status.get("visibility"),
+        "eventId": (status.get("event") or {}).get("id"),
+        "originStopoverId": (status.get("origin") or {}).get("id"),
+        "destinationStopoverId": (status.get("destination") or {}).get("id"),
+        "manualDeparture": status.get("manualDeparture"),
+        "manualArrival": status.get("manualArrival"),
+    }
+    new = dict(old)
+    if "body" in changes:
+        new["body"] = changes["body"].strip() or None
+    if "visibility" in changes:
+        new["visibility"] = VISIBILITY[changes["visibility"]]
+    if "business" in changes:
+        new["business"] = BUSINESS[changes["business"]]
+    for stop_key, stop_field, time_key, time_field in (
+        ("origin_stop", "originStopoverId", "manual_departure", "manualDeparture"),
+        (
+            "destination_stop",
+            "destinationStopoverId",
+            "manual_arrival",
+            "manualArrival",
+        ),
+    ):
+        if stop_key in changes and changes[stop_key] != old[stop_field]:
+            new[stop_field] = changes[stop_key]
+            # Die manuelle Zeit galt für den alten Halt.
+            new[time_field] = None
+        if time_key in changes:
+            value = changes[time_key]
+            new[time_field] = dt_util.as_utc(value).isoformat() if value else None
+    return old, new
+
+
 # --------------------------------------------------------------------------- #
 # Registrierung
 # --------------------------------------------------------------------------- #
@@ -289,7 +400,7 @@ def _rate_limited(err: TraewellingRateLimitError) -> HomeAssistantError:
     )
 
 
-async def _guard(coro):
+async def _guard(coro, rejected: str = "Check-in abgelehnt"):
     """API-Fehler in verständliche HA-Fehler übersetzen."""
     try:
         return await coro
@@ -298,7 +409,7 @@ async def _guard(coro):
     except TraewellingAuthError as err:
         raise HomeAssistantError(SCOPE_HINT) from err
     except TraewellingCheckinError as err:
-        raise HomeAssistantError(f"Check-in abgelehnt: {err}") from err
+        raise HomeAssistantError(f"{rejected}: {err}") from err
     except TraewellingError as err:
         raise HomeAssistantError(f"Träwelling meldet: {err}") from err
 
@@ -479,6 +590,118 @@ def async_setup_services(hass: HomeAssistant) -> None:
         TICKETS_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
+
+    async def get_recent_checkins(call: ServiceCall) -> ServiceResponse:
+        """Die letzten eigenen Check-ins – zur Auswahl fürs Bearbeiten."""
+        coord = _coordinator(hass, call)
+        user = (coord.data or {}).get("user") or {}
+        if not isinstance(user.get("id"), int):
+            user = await _guard(coord.api.async_get_self())
+        now = dt_util.utcnow()
+        statuses = await _guard(
+            coord.api.async_get_own_statuses(
+                user["id"], (now - RECENT_PERIOD).date().isoformat()
+            )
+        )
+        return {"checkins": [_recent_checkin(s) for s in _recent(statuses, now)]}
+
+    async def load_status(api: Any, status_uuid: str) -> dict[str, Any]:
+        status = await _guard(api.async_get_status_v2(status_uuid))
+        if not status:
+            raise ServiceValidationError("Diesen Check-in gibt es nicht mehr.")
+        return status
+
+    async def get_checkin(call: ServiceCall) -> ServiceResponse:
+        """Ein Check-in mit allen Halten der Fahrt."""
+        api = _coordinator(hass, call).api
+        status = await load_status(api, call.data["status_uuid"])
+        trip = status.get("trip") or {}
+        stops = (
+            await _guard(api.async_trip_stopovers(trip["id"])) if trip.get("id") else []
+        )
+        old, _ = _update_body(status, {})
+        return {
+            "status_uuid": status.get("id"),
+            "url": f"https://traewelling.de/status/{status.get('id')}",
+            "line_name": trip.get("lineName"),
+            "category": trip.get("category"),
+            "origin_stop": old["originStopoverId"],
+            "destination_stop": old["destinationStopoverId"],
+            "body": old["body"] or "",
+            "visibility": _key_of(VISIBILITY, old["visibility"]),
+            "visibility_locked": bool(
+                (status.get("moderation") or {}).get("lockVisibility")
+            ),
+            "business": _key_of(BUSINESS, old["business"]),
+            "manual_departure": old["manualDeparture"],
+            "manual_arrival": old["manualArrival"],
+            "ticket": _ticket(status.get("ticket")),
+            "stops": [_edit_stop(s) for s in stops if s.get("uuid")],
+        }
+
+    async def update_checkin(call: ServiceCall) -> ServiceResponse:
+        """Check-in ändern; nicht genannte Angaben bleiben, wie sie sind."""
+        coord = _coordinator(hass, call)
+        api = coord.api
+        uuid = call.data["status_uuid"]
+        status = await load_status(api, uuid)
+        old, new = _update_body(status, call.data)
+        changed = new != old
+        if changed:
+            status = (
+                await _guard(api.async_update_status(uuid, new), "Änderung abgelehnt")
+                or status
+            )
+
+        ticket_error: str | None = None
+        ticket_id = call.data.get("ticket_id")
+        if ticket_id is not None and (ticket_id or None) != (
+            status.get("ticket") or {}
+        ).get("id"):
+            try:
+                await api.async_assign_ticket(uuid, ticket_id or None)
+                changed = True
+                if ticket_id:
+                    coord.last_ticket = {"id": ticket_id}
+            except TraewellingError as err:
+                ticket_error = str(err)
+                _LOGGER.warning("Fahrkarte konnte nicht zugeordnet werden: %s", err)
+
+        if changed:
+            # Sensoren und Reisekette gleich mit dem neuen Stand versorgen.
+            try:
+                if fresh := await api.async_get_status(uuid):
+                    coord.remember_checkin(fresh)
+            except TraewellingError as err:
+                _LOGGER.debug("Geänderter Check-in nicht abrufbar: %s", err)
+            await coord.async_request_refresh()
+        return {
+            "changed": changed,
+            "ticket_error": ticket_error,
+            "origin": stop_name(status.get("origin")),
+            "destination": stop_name(status.get("destination")),
+            "distance_m": status.get("distance"),
+            "points": status.get("points"),
+        }
+
+    for name, handler, schema, response in (
+        (
+            "get_recent_checkins",
+            get_recent_checkins,
+            RECENT_SCHEMA,
+            SupportsResponse.ONLY,
+        ),
+        ("get_checkin", get_checkin, GET_CHECKIN_SCHEMA, SupportsResponse.ONLY),
+        (
+            "update_checkin",
+            update_checkin,
+            UPDATE_CHECKIN_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
+    ):
+        hass.services.async_register(
+            DOMAIN, name, handler, schema, supports_response=response
+        )
     hass.services.async_register(
         DOMAIN,
         "search_stations",
