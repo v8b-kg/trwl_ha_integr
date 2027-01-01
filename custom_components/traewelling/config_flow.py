@@ -3,27 +3,35 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
     ConfigEntry,
-    ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHandler
+from homeassistant.loader import async_get_integration
 
-from .api import TraewellingApi, TraewellingAuthError, TraewellingError
+from .api import (
+    TraewellingApi,
+    TraewellingAuthError,
+    TraewellingError,
+    static_token,
+)
 from .const import (
     CONF_ACTIVE_INTERVAL,
-    CONF_BASE_URL,
     CONF_STATS_FROM,
     CONF_STATS_INTERVAL,
     DEFAULT_ACTIVE_INTERVAL,
-    DEFAULT_BASE_URL,
     DEFAULT_STATS_FROM,
     DEFAULT_STATS_INTERVAL,
     DOMAIN,
@@ -31,109 +39,87 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_TOKEN): str,
-        vol.Optional(CONF_BASE_URL, default=DEFAULT_BASE_URL): str,
-    }
-)
 
+class TraewellingConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
+    """Einrichtung über die UI: Anmeldung bei Träwelling per OAuth 2.0."""
 
-class TraewellingConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Einrichtung über die UI."""
-
+    DOMAIN = DOMAIN
     VERSION = 1
 
-    def __init__(self) -> None:
-        self._reauth_entry: ConfigEntry | None = None
+    @property
+    def logger(self) -> logging.Logger:
+        return _LOGGER
 
-    async def _async_validate(self, data: dict[str, Any]) -> tuple[dict, dict]:
-        """Token prüfen. Gibt (user, errors) zurück."""
-        api = TraewellingApi(
-            async_get_clientsession(self.hass),
-            data[CONF_TOKEN].strip(),
-            data.get(CONF_BASE_URL, DEFAULT_BASE_URL),
-        )
-        try:
-            user = await api.async_get_self()
-        except TraewellingAuthError:
-            return {}, {"base": "invalid_auth"}
-        except TraewellingError as err:
-            _LOGGER.debug("Verbindungstest fehlgeschlagen: %s", err)
-            return {}, {"base": "cannot_connect"}
-        return user, {}
-
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            user, errors = await self._async_validate(user_input)
-            if not errors:
-                username = user.get("username") or "Träwelling"
-                await self.async_set_unique_id(
-                    str(user.get("uuid") or user.get("id") or username)
-                )
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title=f"Träwelling ({username})",
-                    data={
-                        CONF_TOKEN: user_input[CONF_TOKEN].strip(),
-                        CONF_BASE_URL: user_input.get(
-                            CONF_BASE_URL, DEFAULT_BASE_URL
-                        ).rstrip("/"),
-                    },
-                )
-
-        return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors
-        )
-
-    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
-        self._reauth_entry = self.hass.config_entries.async_get_entry(
-            self.context["entry_id"]
-        )
+        """Anmeldung abgelaufen – oder der alte Access Token gilt nicht mehr."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        assert self._reauth_entry is not None
-        if user_input is not None:
-            data = {
-                **self._reauth_entry.data,
-                CONF_TOKEN: user_input[CONF_TOKEN].strip(),
-            }
-            _, errors = await self._async_validate(data)
-            if not errors:
-                return self.async_update_reload_and_abort(self._reauth_entry, data=data)
-
-        return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_TOKEN): str}),
-            errors=errors,
-        )
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                description_placeholders={"title": self._get_reauth_entry().title},
+            )
+        return await self.async_step_pick_implementation()
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Token tauschen, z. B. um den Scope write-statuses für den Check-in zu ergänzen."""
-        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
-        assert entry is not None
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            data = {**entry.data, CONF_TOKEN: user_input[CONF_TOKEN].strip()}
-            _, errors = await self._async_validate(data)
-            if not errors:
-                return self.async_update_reload_and_abort(
-                    entry, data=data, reason="reconfigure_successful"
-                )
+        """Konto neu verbinden, z. B. um von einem Access Token umzustellen."""
+        return await self.async_step_pick_implementation()
 
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=vol.Schema({vol.Required(CONF_TOKEN): str}),
-            errors=errors,
+    async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
+        """Nach der Anmeldung: Konto ermitteln, Eintrag anlegen oder umstellen."""
+        version = (await async_get_integration(self.hass, DOMAIN)).version
+        api = TraewellingApi(
+            async_get_clientsession(self.hass),
+            static_token(data[CONF_TOKEN]["access_token"]),
+            version=str(version or "0"),
+        )
+        try:
+            user = await api.async_get_self()
+        except TraewellingAuthError:
+            return self.async_abort(reason="invalid_auth")
+        except TraewellingError as err:
+            _LOGGER.debug("Profil nicht abrufbar: %s", err)
+            return self.async_abort(reason="cannot_connect")
+
+        # Ältere Einträge können statt der UUID die numerische ID tragen.
+        ids = [str(user[key]) for key in ("uuid", "id") if user.get(key)]
+        if not ids:
+            return self.async_abort(reason="cannot_connect")
+
+        if self.source == SOURCE_REAUTH:
+            entry = self._get_reauth_entry()
+        elif self.source == SOURCE_RECONFIGURE:
+            entry = self._get_reconfigure_entry()
+        else:
+            # Konto schon eingerichtet → dessen Anmeldung erneuern. Hier landet man
+            # auch beim Umstellen: Legt man die Anmeldedaten erst während „Neu
+            # konfigurieren“ an, startet Home Assistant danach eine neue Einrichtung.
+            entry = next(
+                (e for e in self._async_current_entries() if e.unique_id in ids), None
+            )
+
+        if entry is None:
+            await self.async_set_unique_id(ids[0])
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title=f"Träwelling ({user.get('username') or 'Träwelling'})", data=data
+            )
+
+        if entry.unique_id not in ids:
+            return self.async_abort(
+                reason="wrong_account",
+                description_placeholders={"title": entry.title},
+            )
+        # Gleicher Eintrag → Entitäten, Verlauf und Optionen bleiben erhalten.
+        return self.async_update_reload_and_abort(
+            entry, unique_id=ids[0], data=data, reason="reauth_successful"
         )
 
     @staticmethod
@@ -142,7 +128,7 @@ class TraewellingConfigFlow(ConfigFlow, domain=DOMAIN):
         return TraewellingOptionsFlow()
 
 
-class TraewellingOptionsFlow(OptionsFlow):
+class TraewellingOptionsFlow(OptionsFlowWithReload):
     """Abfrageintervalle und Statistik-Zeitraum anpassen."""
 
     async def async_step_init(

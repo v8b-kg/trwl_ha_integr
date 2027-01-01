@@ -66,9 +66,9 @@ VISIBILITY = {
 BUSINESS = {"private": 0, "business": 1, "commute": 2}
 
 SCOPE_HINT = (
-    "Träwelling hat den Zugriff abgelehnt. Für den Check-in braucht der Token "
-    "den Scope 'write-statuses' – neuen Token anlegen und unter Integration → "
-    "⋮ → Neu konfigurieren eintragen."
+    "Träwelling hat den Zugriff abgelehnt. Für den Check-in braucht Home Assistant "
+    "die Berechtigung 'write-statuses' – bitte das Konto unter Integration → ⋮ → "
+    "Neu konfigurieren neu verbinden."
 )
 
 SEARCH_SCHEMA = vol.Schema(
@@ -118,9 +118,9 @@ LIKE_SCHEMA = vol.Schema(
     }
 )
 LIKE_SCOPE_HINT = (
-    "Träwelling hat das Liken abgelehnt. Der Token braucht dafür den Scope "
-    "'write-likes' – neuen Token anlegen und unter Integration → ⋮ → Neu "
-    "konfigurieren eintragen."
+    "Träwelling hat das Liken abgelehnt. Home Assistant braucht dafür die "
+    "Berechtigung 'write-likes' – bitte das Konto unter Integration → ⋮ → Neu "
+    "konfigurieren neu verbinden."
 )
 TICKETS_SCHEMA = vol.Schema(
     {
